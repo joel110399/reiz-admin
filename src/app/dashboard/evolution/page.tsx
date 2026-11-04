@@ -124,6 +124,8 @@ type QuotaInfo = {
   paused_until?: string | null;
   pause_reason?: string;
   warmup_day: number | null;
+  caps_enabled?: boolean;
+  warmup_enabled?: boolean;
   daily_cap: number;
   hourly_cap: number;
   sent_today: number;
@@ -1641,8 +1643,12 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
 
 function QuotaResumeHint({ quota }: { quota: QuotaInfo }) {
   const iso = quota.next_available_at ?? null;
-  const hourlyFull = Boolean(quota.hourly_full) || quota.sent_this_hour >= quota.hourly_cap;
-  const dailyFull = Boolean(quota.daily_full) || quota.sent_today >= quota.daily_cap;
+  const capsOn = quota.caps_enabled !== false;
+  const hourlyFull =
+    capsOn &&
+    (Boolean(quota.hourly_full) || quota.sent_this_hour >= quota.hourly_cap);
+  const dailyFull =
+    capsOn && (Boolean(quota.daily_full) || quota.sent_today >= quota.daily_cap);
   const [, setTick] = React.useState(0);
 
   React.useEffect(() => {
@@ -1781,18 +1787,28 @@ function InstanceLiveDetails({
               <>
                 <Row
                   label="Hoy"
-                  value={`${quota.sent_today} / ${quota.daily_cap}`}
+                  value={
+                    quota.caps_enabled === false
+                      ? `${quota.sent_today} · sin tope`
+                      : `${quota.sent_today} / ${quota.daily_cap}`
+                  }
                 />
                 <Row
                   label="Esta hora"
-                  value={`${quota.sent_this_hour} / ${quota.hourly_cap}`}
+                  value={
+                    quota.caps_enabled === false
+                      ? `${quota.sent_this_hour} · sin tope`
+                      : `${quota.sent_this_hour} / ${quota.hourly_cap}`
+                  }
                 />
                 <Row
                   label="Calentamiento"
                   value={
-                    quota.warmup_day
-                      ? `Día ${quota.warmup_day}`
-                      : "Sin rampa"
+                    quota.warmup_enabled === false
+                      ? "Apagado"
+                      : quota.warmup_day
+                        ? `Día ${quota.warmup_day}`
+                        : "Sin rampa"
                   }
                 />
                 <QuotaResumeHint quota={quota} />
