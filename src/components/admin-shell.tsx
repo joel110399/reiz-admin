@@ -3,6 +3,7 @@
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Activity,
   Bell,
   Briefcase,
   Building2,
@@ -67,6 +68,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { href: "/dashboard", label: "Resumen", icon: LayoutDashboard },
       { href: "/dashboard/buscar", label: "Resolver casos", icon: Search },
+      { href: "/dashboard/uso", label: "Uso de la app", icon: Activity },
     ],
   },
   {
