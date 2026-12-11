@@ -16,6 +16,8 @@ export type RetryMessageRow = {
 };
 
 export type RetryBusinessResult = {
+  job_id?: number;
+  status?: "running" | "done" | "error";
   attempted: number;
   sent: number;
   failed: number;
@@ -25,6 +27,44 @@ export type RetryBusinessResult = {
   kind?: "failed" | "skipped";
   stopped_reason?: string;
 };
+
+const RETRY_POLL_MS = 3000;
+// El trabajo sigue en el servidor aunque dejemos de mirar.
+const RETRY_POLL_MAX_MS = 30 * 60 * 1000;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * El reenvío masivo corre en segundo plano en el backend (los mensajes salen
+ * espaciados 8–20 s y no caben en una petición). Arranca el trabajo y consulta
+ * su progreso hasta que termina, mostrándolo en un toast.
+ */
+async function runRetryBusinessJob(
+  businessId: number,
+  body: Record<string, unknown>,
+  onProgress: (payload: RetryBusinessResult) => void
+): Promise<RetryBusinessResult> {
+  let payload = await apiJson<RetryBusinessResult>(
+    "/api/notifications/staff/evolution-ops/messages/retry-business/",
+    {
+      method: "POST",
+      body: JSON.stringify({ business_id: businessId, ...body }),
+    }
+  );
+  const started = Date.now();
+  while (
+    payload.status === "running" &&
+    payload.job_id &&
+    Date.now() - started < RETRY_POLL_MAX_MS
+  ) {
+    onProgress(payload);
+    await sleep(RETRY_POLL_MS);
+    payload = await apiJson<RetryBusinessResult>(
+      `/api/notifications/staff/evolution-ops/messages/retry-business/${payload.job_id}/`
+    );
+  }
+  return payload;
+}
 
 export type SkipBusinessResult = {
   skipped: number;
@@ -70,21 +110,32 @@ export function useRetryFailedMessage(businessId?: number) {
 export function useRetryFailedBusiness(businessId: number) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (opts?: { hours?: number; kind?: "failed" | "skipped" }) =>
-      apiJson<RetryBusinessResult>(
-        "/api/notifications/staff/evolution-ops/messages/retry-business/",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            business_id: businessId,
+    mutationFn: async (opts?: { hours?: number; kind?: "failed" | "skipped" }) => {
+      const toastId = toast.loading("Iniciando reenvío…");
+      try {
+        const payload = await runRetryBusinessJob(
+          businessId,
+          {
             ...(opts?.hours ? { hours: opts.hours } : {}),
             ...(opts?.kind ? { kind: opts.kind } : {}),
-          }),
-        }
-      ),
+          },
+          (progress) => {
+            toast.loading(progress.detail || "Reenviando…", { id: toastId });
+            invalidateWhatsAppQueries(qc, businessId);
+          }
+        );
+        toast.dismiss(toastId);
+        return payload;
+      } catch (err) {
+        toast.dismiss(toastId);
+        throw err;
+      }
+    },
     onSuccess: (payload) => {
       const detail = payload.detail || "Reenvío completado";
-      if (payload.sent > 0 && payload.failed === 0) toast.success(detail);
+      if (payload.status === "running") toast.message(detail);
+      else if (payload.sent > 0 && payload.failed === 0 && payload.status !== "error")
+        toast.success(detail);
       else toast.error(detail);
       invalidateWhatsAppQueries(qc, businessId);
     },
@@ -235,8 +286,8 @@ export function RetryBusinessButton({
     >
       <p className="text-muted-foreground text-xs">
         {hours
-          ? `Reenvía los fallidos de las últimas ${hours} h. Usa el WhatsApp del salón si está conectado.`
-          : "Reenvía los fallidos de este negocio. Usa el WhatsApp del salón si está conectado."}
+          ? `Reenvía los fallidos de las últimas ${hours} h, espaciados para no parecer spam. Sigue aunque cierres esta página.`
+          : "Reenvía los fallidos de este negocio, espaciados para no parecer spam. Sigue aunque cierres esta página."}
       </p>
       <Button
         type="button"
